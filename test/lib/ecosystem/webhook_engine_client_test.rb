@@ -35,9 +35,11 @@ class WebhookEngineClientTest < ActiveSupport::TestCase
 
   test "list_sources happy path returns array" do
     with_enabled do
+      prev_key = ENV["WEBHOOK_ENGINE_API_KEY"]
+      ENV["WEBHOOK_ENGINE_API_KEY"] = "wh-test-key"
       stubs = Faraday::Adapter::Test::Stubs.new
       stubs.get("/api/sources") do |env|
-        assert env.request_headers["X-API-Key"].present?
+        assert_equal "wh-test-key", env.request_headers["X-API-Key"]
         [200, { "Content-Type" => "application/json" },
          '{"sources":[{"id":"src-1","name":"acme-source","status":"active"}]}']
       end
@@ -49,6 +51,8 @@ class WebhookEngineClientTest < ActiveSupport::TestCase
       assert_equal 1, result[:sources].length
       assert_equal "src-1", result[:sources].first["id"]
       stubs.verify_stubbed_calls
+    ensure
+      ENV["WEBHOOK_ENGINE_API_KEY"] = prev_key
     end
   end
 

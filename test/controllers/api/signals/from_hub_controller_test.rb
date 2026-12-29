@@ -113,6 +113,39 @@ module Api
         assert_equal "VALIDATION_ERROR", err
       end
 
+      test "missing HUB_INGRESS_SECRET → 503 SERVICE_UNAVAILABLE (fail closed)" do
+        ENV.delete("HUB_INGRESS_SECRET")
+        post "/api/signals/from-hub",
+             params: valid_payload.to_json,
+             headers: {
+               "Content-Type" => "application/json",
+               "X-VPI-Signature" => "t=#{Time.now.to_i},v1=deadbeef"
+             }
+        assert_response :service_unavailable
+        assert_equal "SERVICE_UNAVAILABLE", JSON.parse(response.body).dig("error", "code")
+      end
+
+      test "non-Hash JSON body → 400 VALIDATION_ERROR instead of 500" do
+        body = '["not","an","object"]'
+        ts = Time.now.to_i
+        sig = OpenSSL::HMAC.hexdigest("SHA256", SECRET, "#{ts}.#{body}")
+        post "/api/signals/from-hub",
+             params: body,
+             headers: {
+               "Content-Type" => "application/json",
+               "X-VPI-Signature" => "t=#{ts},v1=#{sig}"
+             }
+        assert_response :bad_request
+        assert_equal "VALIDATION_ERROR", JSON.parse(response.body).dig("error", "code")
+      end
+
+      test "inactive tenant → 403 FORBIDDEN" do
+        @tenant.update_columns(is_active: false)
+        signed_post(valid_payload(slug: @tenant.slug))
+        assert_response :forbidden
+        assert_equal "FORBIDDEN", JSON.parse(response.body).dig("error", "code")
+      end
+
       test "tenant scoping — signal stored under payload tenant only" do
         signed_post(valid_payload)
         assert_response :accepted

@@ -133,6 +133,18 @@ class HubHmacVerifierTest < ActiveSupport::TestCase
     end
   end
 
+  test "fails closed when HUB_INGRESS_SECRET is blank" do
+    prev = ENV["HUB_INGRESS_SECRET"]
+    ENV["HUB_INGRESS_SECRET"] = "   "
+    begin
+      req = signed_request(body: "{}", secret: "   ")
+      refute Auth::HubHmacVerifier.verify(req)
+      assert_raises(Auth::InvalidHmac) { Auth::HubHmacVerifier.verify!(req) }
+    ensure
+      ENV["HUB_INGRESS_SECRET"] = prev
+    end
+  end
+
   test "uses constant-time compare path (does not short-circuit on first byte)" do
     # We cannot directly assert on internal compare timing, but we can
     # verify the public class advertises secure_compare in its

@@ -3,6 +3,7 @@
 require "faraday"
 require "faraday/retry"
 require "json"
+require "uri"
 
 module Ecosystem
   # Faraday 2 client to the Invoice Reconciliation Engine (PRD §6 + §13.2).
@@ -45,8 +46,8 @@ module Ecosystem
     attr_reader :connection, :breaker
 
     def initialize(adapter: nil, breaker: nil, base_url: nil)
-      @base_url   = base_url || ENV.fetch("INVOICE_RECON_URL", DEFAULT_BASE_URL)
-      @api_key    = ENV.fetch("INVOICE_RECON_API_KEY", "test-key")
+      @base_url   = validate_base_url!(base_url || ENV.fetch("INVOICE_RECON_URL", DEFAULT_BASE_URL))
+      @api_key    = ENV.fetch("INVOICE_RECON_API_KEY", "")
       @breaker    = breaker || CircuitBreaker.new
       @connection = build_connection(adapter: adapter)
     end
@@ -106,6 +107,16 @@ module Ecosystem
 
     private
 
+    def validate_base_url!(raw_url)
+      uri = URI.parse(raw_url.to_s)
+      unless %w[http https].include?(uri.scheme) && uri.host.present?
+        raise ArgumentError, "Invalid Invoice Recon base URL scheme or host"
+      end
+      raw_url.to_s
+    rescue URI::InvalidURIError => e
+      raise ArgumentError, "Invalid Invoice Recon base URL: #{e.message}"
+    end
+
     def skipped_response
       { status: :skipped, reason: "Invoice Recon disabled" }
     end
@@ -132,6 +143,8 @@ module Ecosystem
           payload
         elsif RETRY_STATUSES.include?(response.status)
           raise TransientFailure, "Invoice Recon returned #{response.status}"
+        elsif response.status.between?(300, 399)
+          { status: :failed, error: "Redirect refused (#{response.status})", response_code: response.status }
         else
           { status: :failed, error: extract_error_message(response), response_code: response.status }
         end

@@ -79,8 +79,9 @@ module Ingestion
 
       attempted = stored = rejected = deduped = 0
       had_failure = false
+      tenant = source.tenant
 
-      vendors_for(source).each do |vendor|
+      vendors_for(source).find_each do |vendor|
         response = client.fetch_stats(
           vendor_ref: vendor_ref_for(vendor),
           since: cursor&.iso8601,
@@ -97,7 +98,7 @@ module Ingestion
           mark_failed!(run, error: "Contract Engine returned #{response[:response_code]}: #{response[:error]}")
           return run
         when :ok
-          a, s, r, d = ingest_stats!(run: run, source: source, vendor: vendor,
+          a, s, r, d = ingest_stats!(run: run, source: source, tenant: tenant, vendor: vendor,
                                      stats: response[:stats], recorded_at: until_time)
           attempted += a; stored += s; rejected += r; deduped += d
         end
@@ -118,13 +119,12 @@ module Ingestion
       vendor.tax_id.presence || vendor.normalized_name.presence || vendor.id.to_s
     end
 
-    def ingest_stats!(run:, source:, vendor:, stats:, recorded_at:)
+    def ingest_stats!(run:, source:, tenant:, vendor:, stats:, recorded_at:)
       payloads = Ingestion::Mappers::ContractEngineMapper.map_stats(
         stats: stats, source: source, vendor: vendor, recorded_at: recorded_at
       )
 
       attempted = stored = rejected = deduped = 0
-      tenant = source.tenant
       payloads.each do |payload|
         attempted += 1
         result = Ingestion::SignalIngester.call(payload: payload, tenant: tenant)

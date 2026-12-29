@@ -30,7 +30,14 @@ module Scoring
 
     def call
       vendors = resolve_vendors
-      previews = vendors.map { |v| preview_for_vendor(v) }.compact
+      return empty_response if vendors.empty?
+
+      latest_scores_by_vendor = load_latest_scores(vendors.map(&:id))
+      signal_definitions = SignalDefinition.all.index_by(&:code)
+
+      previews = vendors.filter_map do |v|
+        preview_for_vendor(v, current: latest_scores_by_vendor[v.id], signal_definitions: signal_definitions)
+      end
       changed = previews.count { |p| %w[improving degrading crossed_up crossed_down].include?(p[:band_change].to_s) }
 
       {
@@ -45,6 +52,17 @@ module Scoring
 
     private
 
+    def empty_response
+      {
+        previews: [],
+        summary: {
+          total_previewed: 0,
+          changed_count: 0,
+          rule_id: @scoring_rule.id
+        }
+      }
+    end
+
     def resolve_vendors
       if @vendor_ids.any?
         Vendor.where(tenant_id: @tenant.id, id: @vendor_ids).to_a
@@ -53,46 +71,59 @@ module Scoring
       end
     end
 
-    # Sample picker: top-scored vendors first, backfill with most-recent.
+    # Sample picker: top-scored vendors first (using each vendor's latest score),
+    # backfill with most-recently-created. Single SQL query avoids loading all
+    # historical vendor_scores into memory.
     def sample_for_preview
-      ranked_ids = VendorScore
-                     .where(tenant_id: @tenant.id)
-                     .select("DISTINCT ON (vendor_id) vendor_id, composite_score")
-                     .order("vendor_id, computed_at DESC")
-                     .map(&:vendor_id)
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, @tenant.id, SAMPLE_SIZE])
+        SELECT vendor_id FROM (
+          SELECT DISTINCT ON (vendor_id) vendor_id, composite_score
+          FROM vendor_scores
+          WHERE tenant_id = ?
+          ORDER BY vendor_id, computed_at DESC
+        ) latest
+        ORDER BY composite_score DESC
+        LIMIT ?
+      SQL
+      scored = VendorScore.connection.exec_query(sql, "RulePreviewer.Sample").rows.flatten
 
-      scored = VendorScore
-                 .where(tenant_id: @tenant.id, vendor_id: ranked_ids)
-                 .order(composite_score: :desc)
-                 .pluck(:vendor_id).uniq.first(SAMPLE_SIZE)
-
-      vendors = Vendor.where(tenant_id: @tenant.id, id: scored).to_a
+      vendors = scored.any? ? Vendor.where(tenant_id: @tenant.id, id: scored).to_a : []
       return vendors if vendors.size >= SAMPLE_SIZE
 
       needed = SAMPLE_SIZE - vendors.size
       existing_ids = vendors.map(&:id)
       backfill = Vendor.where(tenant_id: @tenant.id)
-                       .where.not(id: existing_ids)
-                       .order(created_at: :desc)
-                       .limit(needed)
-                       .to_a
-      vendors + backfill
+      backfill = backfill.where.not(id: existing_ids) if existing_ids.any?
+      vendors + backfill.order(created_at: :desc).limit(needed).to_a
     end
 
-    def preview_for_vendor(vendor)
-      current = VendorScore.where(tenant_id: @tenant.id, vendor_id: vendor.id)
-                           .order(computed_at: :desc).first
+    def load_latest_scores(vendor_ids)
+      return {} if vendor_ids.empty?
 
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, @tenant.id, vendor_ids])
+        SELECT DISTINCT ON (vendor_id) vendor_id, band, composite_score
+        FROM vendor_scores
+        WHERE tenant_id = ? AND vendor_id IN (?)
+        ORDER BY vendor_id, computed_at DESC
+      SQL
+      VendorScore.connection.exec_query(sql, "RulePreviewer.LatestScores").each_with_object({}) do |row, h|
+        h[row["vendor_id"]] = row
+      end
+    end
+
+    def preview_for_vendor(vendor, current:, signal_definitions:)
       result = ::Scoring::CompositeScorer.call(
         vendor_id: vendor.id, tenant: @tenant,
-        scoring_rule: @scoring_rule, persist: false
+        scoring_rule: @scoring_rule, persist: false,
+        signal_definitions: signal_definitions,
+        skip_trend: true
       )
       return nil if result.nil?
 
       new_band = result[:band]
       new_composite = result[:composite_score]
-      current_band = current&.band
-      current_composite = current&.composite_score&.to_f
+      current_band = current && current["band"]
+      current_composite = current && current["composite_score"]&.to_f
       {
         vendor_id: vendor.id,
         vendor_name: vendor.canonical_name,

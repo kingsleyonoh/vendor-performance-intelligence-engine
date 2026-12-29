@@ -66,6 +66,35 @@ class MetricsControllerTest < ActionDispatch::IntegrationTest
     assert_match(/vpi_/, response.body, "Body should expose vpi_ prefixed metrics")
   end
 
+  test "GET /metrics fails closed (503) when Basic Auth env vars are unset or blank" do
+    ENV.delete("METRICS_BASIC_AUTH_USER")
+    ENV.delete("METRICS_BASIC_AUTH_PASS")
+    get "/metrics", headers: basic_auth_headers("", "")
+    assert_equal 503, response.status
+
+    ENV["METRICS_BASIC_AUTH_USER"] = "metrics"
+    ENV["METRICS_BASIC_AUTH_PASS"] = ""
+    get "/metrics", headers: basic_auth_headers("metrics", "")
+    assert_equal 503, response.status
+  end
+
+  test "GET /metrics fails closed (503) when Basic Auth env vars are whitespace-only" do
+    ENV["METRICS_BASIC_AUTH_USER"] = "   "
+    ENV["METRICS_BASIC_AUTH_PASS"] = "   "
+    get "/metrics", headers: basic_auth_headers("   ", "   ")
+    assert_equal 503, response.status
+
+    ENV["METRICS_BASIC_AUTH_USER"] = "metrics"
+    ENV["METRICS_BASIC_AUTH_PASS"] = " \t "
+    get "/metrics", headers: basic_auth_headers("metrics", " \t ")
+    assert_equal 503, response.status
+
+    ENV["METRICS_BASIC_AUTH_USER"] = "   "
+    ENV["METRICS_BASIC_AUTH_PASS"] = "secret"
+    get "/metrics", headers: basic_auth_headers("   ", "secret")
+    assert_equal 503, response.status
+  end
+
   private
 
   def basic_auth_headers(user, pass)

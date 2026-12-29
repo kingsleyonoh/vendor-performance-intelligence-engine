@@ -10,14 +10,19 @@
 # Confirm: flips `is_confirmed=true` (audit-logged).
 # Reject:  deletes the alias row outright (audit-logged).
 class VendorAliasesController < ApplicationController
+  PER_PAGE = 50
+
   before_action :load_alias, only: %i[confirm reject]
 
   # GET /aliases/pending
   def pending
+    page = [params[:page].to_i, 1].max
     @aliases = VendorAlias
       .where(tenant_id: Current.tenant.id, is_confirmed: false)
       .includes(:vendor)
       .order(:confidence, created_at: :desc)
+      .offset((page - 1) * PER_PAGE)
+      .limit(PER_PAGE)
   end
 
   # POST /aliases/:id/confirm

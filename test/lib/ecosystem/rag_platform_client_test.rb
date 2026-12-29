@@ -43,11 +43,13 @@ class RagPlatformClientTest < ActiveSupport::TestCase
 
   test "fetch_entities happy path returns array of entity rows" do
     with_enabled do
+      prev_key = ENV["RAG_PLATFORM_API_KEY"]
+      ENV["RAG_PLATFORM_API_KEY"] = "rag-test-key"
       stubs = Faraday::Adapter::Test::Stubs.new
       stubs.get("/api/graph/entities") do |env|
         assert_equal "vendor", env.params["type"]
         assert_equal "alpha maschinenbau ag", env.params["name"]
-        assert env.request_headers["X-API-Key"].present?
+        assert_equal "rag-test-key", env.request_headers["X-API-Key"]
         body = '{"entities":[{"id":"ent-1","type":"vendor","name":"Alpha Maschinenbau AG",' \
                '"relationships":[{"type":"parent","target":"Alpha Holdings"}]}]}'
         [200, { "Content-Type" => "application/json" }, body]
@@ -61,6 +63,8 @@ class RagPlatformClientTest < ActiveSupport::TestCase
       assert_equal "ent-1", result[:entities].first["id"]
       assert_equal 200, result[:response_code]
       stubs.verify_stubbed_calls
+    ensure
+      ENV["RAG_PLATFORM_API_KEY"] = prev_key
     end
   end
 

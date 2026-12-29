@@ -218,6 +218,39 @@ class Api::ReportsControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "GET /api/reports/:id/download rejects storage_path outside REPORT_STORAGE_PATH" do
+    outside_dir = Rails.root.join("tmp/test_reports_outside_#{SecureRandom.hex(4)}")
+    FileUtils.mkdir_p(outside_dir)
+    outside_file = outside_dir.join("secret.pdf").to_s
+    File.binwrite(outside_file, "%PDF-1.4 outside-secret")
+
+    report = create_report(tenant: @tenant, report_type: "vendor_scorecard",
+                           output_format: "pdf", status: "ready")
+    report.update_columns(storage_path: outside_file, inline_payload: nil)
+
+    get "/api/reports/#{report.id}/download", headers: auth_header(@api_key)
+    assert_response :not_found
+  ensure
+    FileUtils.rm_rf(outside_dir) if outside_dir && File.exist?(outside_dir)
+  end
+
+  test "GET /api/reports/:id/download returns 404 for null bytes or symlink loop in storage_path" do
+    report = create_report(tenant: @tenant, report_type: "vendor_scorecard",
+                           output_format: "pdf", status: "ready")
+
+    assert_nil Api::ReportsController.new.send(:safe_report_path, "#{@storage_dir}/bad\0path.pdf")
+    assert_nil ReportsController.new.send(:safe_report_path, "#{@storage_dir}/bad\0path.pdf")
+
+    loop_a = @storage_dir.join("loop_a.pdf").to_s
+    loop_b = @storage_dir.join("loop_b.pdf").to_s
+    File.symlink(loop_b, loop_a)
+    File.symlink(loop_a, loop_b)
+    report.update_columns(storage_path: loop_a, inline_payload: nil)
+
+    get "/api/reports/#{report.id}/download", headers: auth_header(@api_key)
+    assert_response :not_found
+  end
+
   private
 
   def auth_header(key)

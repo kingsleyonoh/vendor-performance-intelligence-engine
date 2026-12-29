@@ -8,6 +8,7 @@
 module Vendors
   class IndexQuery
     ALLOWED_SORTS = %w[canonical_name annual_spend_cents status updated_at].freeze
+    MAX_PER_PAGE = 200
 
     def self.call(tenant_id:, filters:, per_page: 25)
       new(tenant_id: tenant_id, filters: filters, per_page: per_page).call
@@ -54,53 +55,53 @@ module Vendors
 
     def apply_search_filter(scope)
       return scope if @filters[:search].blank?
-      scope.where("canonical_name ILIKE ?", "%#{@filters[:search]}%")
+      pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@filters[:search].to_s)}%"
+      scope.where("canonical_name ILIKE ?", pattern)
     end
 
     def apply_band_filter(scope)
       return scope if @filters[:band].empty?
+
+      valid_bands = Array(@filters[:band]).map(&:to_s) & VendorScore::BANDS
+      return scope.none if valid_bands.empty?
+
       # Resolve banded vendor_ids via latest scores, then filter scope.
-      sql = <<~SQL
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, @tenant_id, valid_bands])
         SELECT vendor_id FROM (
           SELECT DISTINCT ON (vendor_id) vendor_id, band
           FROM vendor_scores
-          WHERE tenant_id = $1
+          WHERE tenant_id = ?
           ORDER BY vendor_id, computed_at DESC
         ) latest
-        WHERE band = ANY($2)
+        WHERE band IN (?)
       SQL
-      rows = VendorScore.connection.exec_query(
-        sql, "IndexQuery.BandFilter",
-        [@tenant_id, "{#{@filters[:band].join(',')}}"]
-      )
+      rows = VendorScore.connection.exec_query(sql, "IndexQuery.BandFilter")
       ids = rows.rows.flatten
       scope.where(id: ids)
     end
 
     def apply_sort(scope)
       column = ALLOWED_SORTS.include?(@filters[:sort]) ? @filters[:sort] : "canonical_name"
-      direction = @filters[:direction]
-      scope.order(Arel.sql("#{column} #{direction.upcase}"))
+      direction = @filters[:direction].to_s.downcase == "asc" ? "ASC" : "DESC"
+      scope.order(Arel.sql("#{column} #{direction}"))
     end
 
     def apply_pagination(scope)
-      page = [@filters[:page], 1].max
-      scope.limit(@per_page).offset((page - 1) * @per_page)
+      page = [@filters[:page].to_i, 1].max
+      per_page = [[@per_page.to_i, 1].max, MAX_PER_PAGE].min
+      scope.limit(per_page).offset((page - 1) * per_page)
     end
 
     def load_latest_scores(vendor_ids)
       return {} if vendor_ids.empty?
 
-      sql = <<~SQL
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, @tenant_id, vendor_ids])
         SELECT DISTINCT ON (vendor_id) vendor_id, band, composite_score, trend, computed_at
         FROM vendor_scores
-        WHERE tenant_id = $1 AND vendor_id = ANY($2)
+        WHERE tenant_id = ? AND vendor_id IN (?)
         ORDER BY vendor_id, computed_at DESC
       SQL
-      result = VendorScore.connection.exec_query(
-        sql, "IndexQuery.LatestScores",
-        [@tenant_id, "{#{vendor_ids.join(',')}}"]
-      )
+      result = VendorScore.connection.exec_query(sql, "IndexQuery.LatestScores")
       result.each_with_object({}) do |row, h|
         h[row["vendor_id"]] = {
           band: row["band"],

@@ -23,7 +23,7 @@ module Api
       scope = scope.where(category: params[:category])       if params[:category].present?
       scope = scope.where(country_code: params[:country_code]) if params[:country_code].present?
       if params[:search].present?
-        pattern = "%#{params[:search].to_s.downcase}%"
+        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search].to_s.downcase)}%"
         scope = scope.where("LOWER(canonical_name) LIKE ?", pattern)
       end
 

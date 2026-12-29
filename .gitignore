@@ -30,6 +30,9 @@ coverage/
 !.env.local.example
 config/database.yml.local
 config/*.key
+**/credentials.json
+**/*.key
+**/*.pem
 /private/
 
 # Docker

@@ -27,6 +27,7 @@ module Api
 
         tenant = ::Tenant.find_by(slug: slug)
         return render_unknown_tenant(slug) unless tenant
+        return render_inactive_tenant unless tenant.is_active
 
         ::Current.tenant = tenant
 
@@ -47,6 +48,15 @@ module Api
         render_error(code: "INVALID_SIGNATURE", status: 401,
                      message: "Hub signature verification failed.")
         false
+      rescue KeyError
+        render_error(code: "SERVICE_UNAVAILABLE", status: 503,
+                     message: "Hub ingress authentication is not configured.")
+        false
+      end
+
+      def render_inactive_tenant
+        render_error(code: "FORBIDDEN", status: 403,
+                     message: "Tenant account is disabled.")
       end
 
       def render_missing_slug
@@ -81,7 +91,8 @@ module Api
       def parse_body
         raw = request.raw_post.to_s
         return {} if raw.empty?
-        ::JSON.parse(raw, symbolize_names: true)
+        parsed = ::JSON.parse(raw, symbolize_names: true)
+        parsed.is_a?(Hash) ? parsed : {}
       rescue ::JSON::ParserError
         {}
       end

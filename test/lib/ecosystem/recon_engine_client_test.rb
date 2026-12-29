@@ -36,9 +36,11 @@ class ReconEngineClientTest < ActiveSupport::TestCase
 
   test "list_discrepancies happy path returns array" do
     with_enabled do
+      prev_key = ENV["RECON_ENGINE_API_KEY"]
+      ENV["RECON_ENGINE_API_KEY"] = "rec-test-key"
       stubs = Faraday::Adapter::Test::Stubs.new
       stubs.get("/api/v1/discrepancies") do |env|
-        assert env.request_headers["X-API-Key"].present?
+        assert_equal "rec-test-key", env.request_headers["X-API-Key"]
         assert_includes env.url.query.to_s, "source=vendor"
         [200, { "Content-Type" => "application/json" },
          '{"discrepancies":[{"id":"dx-1","vendor_ref":"v-1","amount":42.0}],"page":1,"total":1}']
@@ -51,6 +53,8 @@ class ReconEngineClientTest < ActiveSupport::TestCase
       assert_equal 1, result[:discrepancies].length
       assert_equal "dx-1", result[:discrepancies].first["id"]
       stubs.verify_stubbed_calls
+    ensure
+      ENV["RECON_ENGINE_API_KEY"] = prev_key
     end
   end
 
