@@ -35,7 +35,7 @@ class MetricsController < ActionController::API
     expected_user = ENV["METRICS_BASIC_AUTH_USER"].to_s
     expected_pass = ENV["METRICS_BASIC_AUTH_PASS"].to_s
 
-    if expected_user.empty? || expected_pass.empty?
+    if expected_user.blank? || expected_pass.blank?
       head :service_unavailable
       return
     end

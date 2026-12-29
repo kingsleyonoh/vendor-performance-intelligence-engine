@@ -33,7 +33,7 @@ module Scoring
         next if payload[:name] == "SCHEMA"
 
         sig_def_queries << sql if sql.include?("FROM \"signal_definitions\"")
-        score_queries << sql if sql.include?("DISTINCT ON (vendor_id)")
+        score_queries << sql if sql.include?("vendor_scores")
       end
 
       result = nil
@@ -47,7 +47,7 @@ module Scoring
 
       assert_equal 3, result[:summary][:total_previewed]
       assert_equal 1, sig_def_queries.size, "Expected 1 SignalDefinition preload query, got #{sig_def_queries.size}"
-      assert_equal 1, score_queries.size, "Expected 1 batched latest-score query, got #{score_queries.size}"
+      assert_equal 1, score_queries.size, "Expected 1 batched latest-score query (no per-vendor trend queries), got #{score_queries.size}"
     end
   end
 end

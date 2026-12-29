@@ -115,7 +115,8 @@ module Scoring
       result = ::Scoring::CompositeScorer.call(
         vendor_id: vendor.id, tenant: @tenant,
         scoring_rule: @scoring_rule, persist: false,
-        signal_definitions: signal_definitions
+        signal_definitions: signal_definitions,
+        skip_trend: true
       )
       return nil if result.nil?
 

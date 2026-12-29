@@ -56,8 +56,12 @@ module Ecosystem
     def execute(workflow_id:, payload:)
       return skipped_response unless enabled?
 
-      encoded_id = ERB::Util.url_encode(workflow_id.to_s)
-      raise ArgumentError, "workflow_id is required" if encoded_id.empty?
+      raw_id = workflow_id.to_s.strip
+      if raw_id.empty? || raw_id.include?("..") || !raw_id.match?(/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/)
+        raise ArgumentError, "workflow_id is invalid"
+      end
+
+      encoded_id = ERB::Util.url_encode(raw_id)
 
       @breaker.call do
         path = "/api/workflows/#{encoded_id}/execute"

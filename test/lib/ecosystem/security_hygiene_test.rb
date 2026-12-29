@@ -97,21 +97,42 @@ class EcosystemSecurityHygieneTest < ActiveSupport::TestCase
     end
   end
 
-  test "WorkflowClient URL-encodes workflow_id and rejects blank workflow_id" do
+  test "WorkflowClient URL-encodes valid workflow_id and rejects invalid or traversal workflow_id" do
     with_env("WORKFLOW_ENGINE_ENABLED" => "true") do
       captured_path = nil
       stubs = Faraday::Adapter::Test::Stubs.new
-      stubs.post("/api/workflows/..%2Fadmin/execute") do |env|
+      stubs.post("/api/workflows/wf_1.2-prod/execute") do |env|
         captured_path = env.url.path
         [200, { "Content-Type" => "application/json" }, '{"execution_id":"e-1"}']
       end
 
       client = Ecosystem::WorkflowClient.build(adapter: [:test, stubs], base_url: "http://example.test")
-      result = client.execute(workflow_id: "../admin", payload: {})
+      result = client.execute(workflow_id: "wf_1.2-prod", payload: {})
       assert_equal :executed, result[:status]
-      assert_equal "/api/workflows/..%2Fadmin/execute", captured_path
+      assert_equal "/api/workflows/wf_1.2-prod/execute", captured_path
 
-      assert_raises(ArgumentError) { client.execute(workflow_id: "", payload: {}) }
+      invalid_ids = [
+        "",
+        "   ",
+        ".",
+        "..",
+        "../admin",
+        "foo..bar",
+        "foo/bar",
+        "foo\\bar",
+        "wf\nid",
+        "wf\x00id",
+        "-leading-dash",
+        ".hidden",
+        "a" * 129
+      ]
+      invalid_ids.each do |bad_id|
+        assert_raises(ArgumentError, "Expected ArgumentError for workflow_id=#{bad_id.inspect}") do
+          client.execute(workflow_id: bad_id, payload: {})
+        end
+      end
+
+      stubs.verify_stubbed_calls
     end
   end
 end

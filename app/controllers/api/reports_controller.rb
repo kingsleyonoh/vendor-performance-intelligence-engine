@@ -216,7 +216,7 @@ module Api
       return candidate if candidate.start_with?(base + File::SEPARATOR) && File.file?(candidate)
 
       nil
-    rescue Errno::ENOENT, Errno::ENOTDIR
+    rescue SystemCallError, ArgumentError
       nil
     end
 
