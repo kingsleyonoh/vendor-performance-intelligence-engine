@@ -45,8 +45,14 @@ module Scoring
     #        to simulate band changes without polluting history.
     # @return [VendorScore, Hash, nil] nil iff no signals in window; Hash when
     #         persist: false; VendorScore otherwise.
-    def self.call(vendor_id:, tenant:, scoring_rule: nil, persist: true)
-      new(vendor_id: vendor_id, tenant: tenant, scoring_rule: scoring_rule, persist: persist).call
+    def self.call(vendor_id:, tenant:, scoring_rule: nil, persist: true, signal_definitions: nil)
+      new(
+        vendor_id: vendor_id,
+        tenant: tenant,
+        scoring_rule: scoring_rule,
+        persist: persist,
+        signal_definitions: signal_definitions
+      ).call
     end
 
     # Band-crossing detector. Returns a frozen hash or nil.
@@ -68,7 +74,7 @@ module Scoring
       { from: prev, to: curr, direction: curr_idx > prev_idx ? :worsening : :improving }
     end
 
-    def initialize(vendor_id:, tenant:, scoring_rule: nil, persist: true)
+    def initialize(vendor_id:, tenant:, scoring_rule: nil, persist: true, signal_definitions: nil)
       raise ArgumentError, "vendor_id is required" if vendor_id.nil?
       raise ArgumentError, "tenant is required" if tenant.nil?
 
@@ -76,6 +82,7 @@ module Scoring
       @tenant = tenant
       @scoring_rule = scoring_rule
       @persist = persist
+      @signal_definitions_cache = signal_definitions
     end
 
     def call

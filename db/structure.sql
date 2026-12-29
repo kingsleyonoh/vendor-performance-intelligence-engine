@@ -1072,6 +1072,13 @@ CREATE INDEX ingestion_runs_tenant_status_idx ON public.ingestion_runs USING btr
 
 
 --
+-- Name: ingestion_sources_enabled_system_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ingestion_sources_enabled_system_idx ON public.ingestion_sources USING btree (source_system) WHERE (is_enabled = true);
+
+
+--
 -- Name: ingestion_sources_tenant_enabled_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1083,6 +1090,13 @@ CREATE INDEX ingestion_sources_tenant_enabled_idx ON public.ingestion_sources US
 --
 
 CREATE UNIQUE INDEX ingestion_sources_tenant_system_uidx ON public.ingestion_sources USING btree (tenant_id, source_system);
+
+
+--
+-- Name: risk_alerts_failed_retry_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX risk_alerts_failed_retry_idx ON public.risk_alerts USING btree (last_attempt_at, dispatch_attempts) WHERE (status = 'failed'::text);
 
 
 --
@@ -1125,6 +1139,13 @@ CREATE INDEX risk_alerts_tenant_vendor_idx ON public.risk_alerts USING btree (te
 --
 
 CREATE UNIQUE INDEX scoring_rules_tenant_active_uidx ON public.scoring_rules USING btree (tenant_id) WHERE (is_active = true);
+
+
+--
+-- Name: vendor_aliases_pending_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX vendor_aliases_pending_created_idx ON public.vendor_aliases USING btree (tenant_id, created_at DESC) WHERE (is_confirmed = false);
 
 
 --
@@ -1554,6 +1575,7 @@ ALTER TABLE public.vendor_signals
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261229000000'),
 ('20260426100100'),
 ('20260426100000'),
 ('20260425134117'),

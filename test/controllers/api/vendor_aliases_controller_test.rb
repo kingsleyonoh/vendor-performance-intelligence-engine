@@ -156,10 +156,37 @@ module Api
 
       get "/api/aliases/pending", headers: acme_headers
       assert_equal 200, response.status
-      refs = JSON.parse(response.body).fetch("aliases").map { |a| a["source_ref"] }
+      payload = JSON.parse(response.body)
+      refs = payload.fetch("aliases").map { |a| a["source_ref"] }
       assert_includes refs, "pending-1"
       assert_not_includes refs, "already-confirmed"
       assert_not_includes refs, "globex-pending"
+      assert_equal 1, payload.dig("pagination", "page")
+      assert_equal 50, payload.dig("pagination", "per_page")
+    end
+
+    test "GET /api/aliases/pending and /api/vendors/:id/aliases paginate and cap per_page" do
+      baseline = VendorAlias.where(tenant_id: @acme.id).pending.count
+      3.times do |i|
+        VendorAlias.create!(
+          tenant: @acme, vendor: @acme_vendor,
+          source_system: "invoice_recon", source_ref: "pg-#{i}",
+          confidence: 0.85, is_confirmed: false
+        )
+      end
+
+      get "/api/aliases/pending", params: { per_page: 2, page: 1 }, headers: acme_headers
+      assert_equal 200, response.status
+      body = JSON.parse(response.body)
+      expected_total = baseline + 3
+      assert_equal 2, body["aliases"].size
+      assert_equal expected_total, body.dig("pagination", "total_count")
+      assert_equal (expected_total.to_f / 2).ceil, body.dig("pagination", "total_pages")
+
+      get "/api/vendors/#{@acme_vendor.id}/aliases", params: { per_page: 9999 }, headers: acme_headers
+      assert_equal 200, response.status
+      body = JSON.parse(response.body)
+      assert_equal 200, body.dig("pagination", "per_page")
     end
   end
 end

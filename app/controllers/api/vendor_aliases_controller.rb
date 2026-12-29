@@ -6,14 +6,28 @@ module Api
   class VendorAliasesController < ::Api::BaseController
     CREATE_ATTRS = %i[source_system source_ref alias_text confidence is_confirmed].freeze
     UPDATE_ATTRS = %i[alias_text confidence is_confirmed].freeze
+    DEFAULT_PER_PAGE = 50
+    MAX_PER_PAGE     = 200
 
     before_action :load_vendor, only: %i[index show create update destroy]
     before_action :load_alias, only: %i[show update destroy]
 
     def index
       authorize! VendorAlias, with: VendorAliasPolicy
-      aliases = @vendor.vendor_aliases.order(created_at: :desc)
-      render json: { aliases: VendorAliasSerializer.new(aliases).serializable_hash }, status: :ok
+      scope = @vendor.vendor_aliases
+      page, per_page = pagination_params
+      total = scope.count
+      aliases = scope.order(created_at: :desc).offset((page - 1) * per_page).limit(per_page)
+
+      render json: {
+        aliases: VendorAliasSerializer.new(aliases).serializable_hash,
+        pagination: {
+          page: page,
+          per_page: per_page,
+          total_count: total,
+          total_pages: (total.to_f / per_page).ceil
+        }
+      }, status: :ok
     end
 
     def show
@@ -63,12 +77,23 @@ module Api
     def pending
       authorize! VendorAlias, with: VendorAliasPolicy
 
-      aliases = VendorAlias
+      scope = VendorAlias
         .where(tenant_id: Current.tenant.id)
         .pending
-        .order(created_at: :desc)
 
-      render json: { aliases: VendorAliasSerializer.new(aliases).serializable_hash }, status: :ok
+      page, per_page = pagination_params
+      total = scope.count
+      aliases = scope.order(created_at: :desc).offset((page - 1) * per_page).limit(per_page)
+
+      render json: {
+        aliases: VendorAliasSerializer.new(aliases).serializable_hash,
+        pagination: {
+          page: page,
+          per_page: per_page,
+          total_count: total,
+          total_pages: (total.to_f / per_page).ceil
+        }
+      }, status: :ok
     end
 
     private
@@ -98,6 +123,14 @@ module Api
       inner.deep_symbolize_keys
     rescue StandardError
       {}
+    end
+
+    def pagination_params
+      page = [params[:page].to_i, 1].max
+      per_page = params[:per_page].present? ? params[:per_page].to_i : DEFAULT_PER_PAGE
+      per_page = DEFAULT_PER_PAGE if per_page <= 0
+      per_page = [per_page, MAX_PER_PAGE].min
+      [page, per_page]
     end
 
     def render_model_validation_error(record)

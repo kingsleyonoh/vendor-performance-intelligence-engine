@@ -112,8 +112,9 @@ module Api
         return
       end
 
-      if @report.storage_path.present? && File.exist?(@report.storage_path)
-        send_file @report.storage_path,
+      safe_path = safe_report_path(@report.storage_path)
+      if safe_path
+        send_file safe_path,
                   type: content_type_for(@report.output_format),
                   filename: filename_for(@report),
                   disposition: "attachment"
@@ -205,6 +206,18 @@ module Api
       when "json" then "application/json"
       else "application/octet-stream"
       end
+    end
+
+    def safe_report_path(path)
+      return nil if path.blank?
+
+      base = File.realpath(ENV.fetch("REPORT_STORAGE_PATH", ::Reports::BaseGenerator::DEFAULT_STORAGE_PATH))
+      candidate = File.realpath(path)
+      return candidate if candidate.start_with?(base + File::SEPARATOR) && File.file?(candidate)
+
+      nil
+    rescue Errno::ENOENT, Errno::ENOTDIR
+      nil
     end
 
     def filename_for(report)

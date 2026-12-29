@@ -1,8 +1,10 @@
 # frozen_string_literal: true
 
+require "erb"
 require "faraday"
 require "faraday/retry"
 require "json"
+require "uri"
 
 module Ecosystem
   # Faraday 2 client to the Workflow Automation Engine (PRD §6.2 + §13.2).
@@ -38,8 +40,8 @@ module Ecosystem
     attr_reader :connection, :breaker
 
     def initialize(adapter: nil, breaker: nil, base_url: nil)
-      @base_url   = base_url || ENV.fetch("WORKFLOW_ENGINE_URL", DEFAULT_BASE_URL)
-      @api_key    = ENV.fetch("WORKFLOW_ENGINE_API_KEY", "test-key")
+      @base_url   = validate_base_url!(base_url || ENV.fetch("WORKFLOW_ENGINE_URL", DEFAULT_BASE_URL))
+      @api_key    = ENV.fetch("WORKFLOW_ENGINE_API_KEY", "")
       @breaker    = breaker || CircuitBreaker.new
       @connection = build_connection(adapter: adapter)
     end
@@ -54,8 +56,11 @@ module Ecosystem
     def execute(workflow_id:, payload:)
       return skipped_response unless enabled?
 
+      encoded_id = ERB::Util.url_encode(workflow_id.to_s)
+      raise ArgumentError, "workflow_id is required" if encoded_id.empty?
+
       @breaker.call do
-        path = "/api/workflows/#{workflow_id}/execute"
+        path = "/api/workflows/#{encoded_id}/execute"
 
         begin
           response = @connection.post(path) do |req|
@@ -73,6 +78,12 @@ module Ecosystem
           { status: :executed, execution_id: extract_execution_id(response), response_code: response.status }
         elsif RETRY_STATUSES.include?(response.status)
           raise TransientFailure, "Workflow Engine returned #{response.status}"
+        elsif response.status.between?(300, 399)
+          {
+            status: :failed,
+            error: "Redirect refused (#{response.status})",
+            response_code: response.status
+          }
         else
           {
             status: :failed,
@@ -94,6 +105,16 @@ module Ecosystem
     end
 
     private
+
+    def validate_base_url!(raw_url)
+      uri = URI.parse(raw_url.to_s)
+      unless %w[http https].include?(uri.scheme) && uri.host.present?
+        raise ArgumentError, "Invalid Workflow Engine base URL scheme or host"
+      end
+      raw_url.to_s
+    rescue URI::InvalidURIError => e
+      raise ArgumentError, "Invalid Workflow Engine base URL: #{e.message}"
+    end
 
     def skipped_response
       { status: :skipped, reason: "Workflow Engine disabled" }

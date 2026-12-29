@@ -36,9 +36,11 @@ class ContractEngineClientTest < ActiveSupport::TestCase
 
   test "list_obligations happy path returns array" do
     with_enabled do
+      prev_key = ENV["CONTRACT_ENGINE_API_KEY"]
+      ENV["CONTRACT_ENGINE_API_KEY"] = "ce-test-key"
       stubs = Faraday::Adapter::Test::Stubs.new
       stubs.get("/api/obligations") do |env|
-        assert env.request_headers["X-API-Key"].present?
+        assert_equal "ce-test-key", env.request_headers["X-API-Key"]
         assert_includes env.url.query.to_s, "vendor_ref="
         [200, { "Content-Type" => "application/json" },
          '{"obligations":[{"id":"ob-1","vendor_ref":"v-1","status":"open"}]}']
@@ -51,6 +53,8 @@ class ContractEngineClientTest < ActiveSupport::TestCase
       assert_equal 1, result[:obligations].length
       assert_equal "ob-1", result[:obligations].first["id"]
       stubs.verify_stubbed_calls
+    ensure
+      ENV["CONTRACT_ENGINE_API_KEY"] = prev_key
     end
   end
 

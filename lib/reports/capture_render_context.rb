@@ -98,54 +98,110 @@ module Reports
     end
 
     def capture_portfolio_risk(report)
-      scope = VendorScore.where(tenant_id: report.tenant_id)
-      latest_per_vendor_ids = scope.select("DISTINCT ON (vendor_id) id")
-                                   .order(:vendor_id, computed_at: :desc)
-                                   .map(&:id)
-      latest = VendorScore.where(id: latest_per_vendor_ids)
-      band_counts = latest.group(:band).count
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, report.tenant_id, report.tenant_id])
+        SELECT DISTINCT ON (vs.vendor_id)
+          vs.vendor_id,
+          v.canonical_name,
+          vs.band,
+          vs.composite_score
+        FROM vendor_scores vs
+        INNER JOIN vendors v ON v.id = vs.vendor_id AND v.tenant_id = ?
+        WHERE vs.tenant_id = ?
+        ORDER BY vs.vendor_id, vs.computed_at DESC
+      SQL
+
+      rows = VendorScore.connection.exec_query(sql, "CaptureRenderContext.PortfolioRisk").to_a
+      band_counts = Hash.new(0)
+      vendors = rows.map do |row|
+        band = row["band"].to_s
+        band_counts[band] += 1
+        {
+          vendor_id: row["vendor_id"],
+          canonical_name: row["canonical_name"],
+          band: band,
+          composite_score: row["composite_score"].to_f
+        }
+      end
 
       {
-        vendor_count: latest.count,
-        band_counts: band_counts.transform_keys(&:to_s),
-        vendors: latest.includes(:vendor).map { |s|
-          { vendor_id: s.vendor_id, canonical_name: s.vendor.canonical_name,
-            band: s.band, composite_score: s.composite_score.to_f }
-        }
+        vendor_count: vendors.size,
+        band_counts: band_counts,
+        vendors: vendors
       }
     end
 
     def capture_retender_candidates(report)
-      scope = VendorScore.where(tenant_id: report.tenant_id, band: %w[high critical])
-      latest_per_vendor_ids = scope.select("DISTINCT ON (vendor_id) id")
-                                   .order(:vendor_id, computed_at: :desc)
-                                   .map(&:id)
-      latest = VendorScore.where(id: latest_per_vendor_ids).includes(:vendor)
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, report.tenant_id, report.tenant_id])
+        SELECT latest.vendor_id, latest.canonical_name, latest.band, latest.composite_score, latest.top_contributors
+        FROM (
+          SELECT DISTINCT ON (vs.vendor_id)
+            vs.vendor_id,
+            v.canonical_name,
+            vs.band,
+            vs.composite_score,
+            vs.top_contributors
+          FROM vendor_scores vs
+          INNER JOIN vendors v ON v.id = vs.vendor_id AND v.tenant_id = ?
+          WHERE vs.tenant_id = ?
+          ORDER BY vs.vendor_id, vs.computed_at DESC
+        ) latest
+        WHERE latest.band IN ('high', 'critical')
+      SQL
 
-      {
-        candidates: latest.map { |s|
-          { vendor_id: s.vendor_id, canonical_name: s.vendor.canonical_name,
-            band: s.band, composite_score: s.composite_score.to_f,
-            top_contributors: Array(s.top_contributors).first(5) }
+      rows = VendorScore.connection.exec_query(sql, "CaptureRenderContext.RetenderCandidates").to_a
+      candidates = rows.map do |row|
+        raw_contributors = row["top_contributors"]
+        parsed_contributors =
+          if raw_contributors.is_a?(String)
+            JSON.parse(raw_contributors) rescue []
+          else
+            raw_contributors
+          end
+        {
+          vendor_id: row["vendor_id"],
+          canonical_name: row["canonical_name"],
+          band: row["band"],
+          composite_score: row["composite_score"].to_f,
+          top_contributors: Array(parsed_contributors).first(5)
         }
-      }
+      end
+
+      { candidates: candidates }
     end
 
     def capture_trend_analysis(report)
       window = (report.parameters && (report.parameters["window_days"] || report.parameters[:window_days])) || 90
       since = window.to_i.days.ago
 
-      scores = VendorScore.where(tenant_id: report.tenant_id)
-                          .where("computed_at >= ?", since)
-                          .order(computed_at: :asc)
+      sql = ActiveRecord::Base.sanitize_sql_array([<<~SQL, report.tenant_id, since])
+        SELECT
+          DATE_TRUNC('week', computed_at AT TIME ZONE 'UTC')::date AS week_start,
+          COUNT(*) AS score_count,
+          AVG(composite_score) AS avg_composite,
+          COUNT(*) FILTER (WHERE band = 'low') AS low_count,
+          COUNT(*) FILTER (WHERE band = 'medium') AS medium_count,
+          COUNT(*) FILTER (WHERE band = 'high') AS high_count,
+          COUNT(*) FILTER (WHERE band = 'critical') AS critical_count
+        FROM vendor_scores
+        WHERE tenant_id = ? AND computed_at >= ?
+        GROUP BY week_start
+        ORDER BY week_start ASC
+      SQL
 
-      buckets = scores.group_by { |s| s.computed_at.to_date.beginning_of_week.iso8601 }
-      weekly = buckets.map do |week_start, rows|
+      weekly = VendorScore.connection.exec_query(sql, "CaptureRenderContext.TrendAnalysis").map do |row|
+        band_counts = {}
         {
-          week_start: week_start,
-          score_count: rows.size,
-          avg_composite: (rows.sum { |r| r.composite_score.to_f } / rows.size.to_f).round(3),
-          band_counts: rows.group_by(&:band).transform_values(&:size)
+          "low" => row["low_count"].to_i,
+          "medium" => row["medium_count"].to_i,
+          "high" => row["high_count"].to_i,
+          "critical" => row["critical_count"].to_i
+        }.each { |k, v| band_counts[k] = v if v.positive? }
+
+        {
+          week_start: row["week_start"].to_s,
+          score_count: row["score_count"].to_i,
+          avg_composite: row["avg_composite"].to_f.round(3),
+          band_counts: band_counts
         }
       end
 

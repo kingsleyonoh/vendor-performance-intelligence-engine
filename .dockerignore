@@ -16,6 +16,11 @@
 .env.*
 !.env.example
 !.env.local.example
+config/master.key
+config/credentials/*.key
+**/credentials.json
+**/*.key
+**/*.pem
 
 # ---------------------------------------------------------------------------
 # Rails runtime artifacts

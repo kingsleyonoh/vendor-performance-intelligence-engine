@@ -103,6 +103,30 @@ module Reports
       end
     end
 
+    test "retender_candidates excludes vendor whose latest score recovered below HIGH" do
+      rule = ScoringRule.where(tenant_id: @tenant.id, is_active: true).first
+      recovered = Vendor.create!(tenant: @tenant, canonical_name: "Recovered Co")
+      VendorScore.create!(
+        tenant: @tenant, vendor: recovered, scoring_rule: rule,
+        composite_score: 90.0, band: "critical", trend: "new",
+        category_scores: { "financial" => 90, "contractual" => 90, "integration" => 90, "transactional" => 90, "operational" => 90 },
+        top_contributors: [], window_days: 90, signals_considered_count: 1,
+        computed_at: 10.days.ago
+      )
+      VendorScore.create!(
+        tenant: @tenant, vendor: recovered, scoring_rule: rule,
+        composite_score: 12.0, band: "low", trend: "improving",
+        category_scores: { "financial" => 12, "contractual" => 12, "integration" => 12, "transactional" => 12, "operational" => 12 },
+        top_contributors: [], window_days: 90, signals_considered_count: 1,
+        computed_at: 1.day.ago
+      )
+
+      report = create_report(report_type: "retender_candidates", vendor: nil)
+      ctx = Reports::CaptureRenderContext.call(vendor_report: report)
+      candidate_ids = ctx[:data][:candidates].map { |c| c[:vendor_id] }
+      refute_includes candidate_ids, recovered.id
+    end
+
     # ---------- trend_analysis data block ----------
     test "trend_analysis data block contains weekly aggregates" do
       report = create_report(report_type: "trend_analysis", vendor: nil)

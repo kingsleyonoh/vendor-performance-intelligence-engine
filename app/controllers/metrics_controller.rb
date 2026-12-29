@@ -35,6 +35,11 @@ class MetricsController < ActionController::API
     expected_user = ENV["METRICS_BASIC_AUTH_USER"].to_s
     expected_pass = ENV["METRICS_BASIC_AUTH_PASS"].to_s
 
+    if expected_user.empty? || expected_pass.empty?
+      head :service_unavailable
+      return
+    end
+
     authenticate_or_request_with_http_basic("Metrics") do |user, pass|
       ActiveSupport::SecurityUtils.secure_compare(user.to_s, expected_user) &
         ActiveSupport::SecurityUtils.secure_compare(pass.to_s, expected_pass)

@@ -61,6 +61,8 @@ module Auth
     end
 
     def verify!(request)
+      raise InvalidHmac, "HUB_INGRESS_SECRET is blank" if @secret.to_s.strip.empty?
+
       header = read_header(request)
       raise InvalidHmac, "missing #{HEADER_NAME}" if header.nil? || header.empty?
 
